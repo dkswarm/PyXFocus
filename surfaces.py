@@ -106,10 +106,23 @@ def conic(rays,R,K,nr=None):
     and conic constant K
     """
     opd,x,y,z,l,m,n,ux,uy,uz = rays
-    if nr is not None:
-        surf.conicopd(opd,x,y,z,l,m,n,ux,uy,uz,R,K,nr)
+
+    if ind is not None:
+        tx,ty,tz,tl,tm,tn,tux,tuy,tuz = x[ind],y[ind],z[ind],\
+                                        l[ind],m[ind],n[ind],\
+                                        ux[ind],uy[ind],uz[ind]
+        if nr is not None:
+            surf.conicopd(opd,tx,ty,tz,tl,tm,tn,tux,tuy,tuz,R,K,nr)
+        else:
+            surf.conic(tx,ty,tz,tl,tm,tn,tux,tuy,tuz,R,K)
+        x[ind],y[ind],z[ind],\
+        l[ind],m[ind],n[ind],\
+        ux[ind],uy[ind],uz[ind] = tx,ty,tz,tl,tm,tn,tux,tuy,tuz
     else:
-        surf.conic(x,y,z,l,m,n,ux,uy,uz,R,K)
+        if nr is not None:
+            surf.conicopd(opd,x,y,z,l,m,n,ux,uy,uz,R,K,nr)
+        else:
+            surf.conic(x,y,z,l,m,n,ux,uy,uz,R,K)
     return
 
 def conicplus(rays,R,K,p,nr=None):
