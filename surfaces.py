@@ -101,7 +101,7 @@ def tanSphere(rays,rad,nr=None):
     tran.transform(rays,0,0,-rad,0,0,0)
     return
 
-def conic(rays,R,K,nr=None):
+def conic(rays,R,K,ind=None,nr=None):
     """Wrapper for conic surface with radius of curvature R
     and conic constant K
     """
