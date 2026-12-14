@@ -12,7 +12,9 @@ subroutine wolterprimary(x,y,z,l,m,n,ux,uy,uz,num,r0,z0,psi)
   real*8, intent(in) :: r0,z0,psi
   real*8 :: alpha,thetah,thetap,p,d,e
   real*8 :: F,Fx,Fy,Fz,Fp,delt,dum
-  integer :: i
+  integer :: i,iter
+  logical :: ok
+  real*8 :: nanval,xs,ys,zs
 
   !Compute Van Speybroeck parameters
   alpha = .25*atan(r0/z0)
@@ -24,15 +26,30 @@ subroutine wolterprimary(x,y,z,l,m,n,ux,uy,uz,num,r0,z0,psi)
 
   Fz = 2*p
   !Loop through rays and trace to mirror
-  !$omp parallel do private(delt,F,Fx,Fy,Fp)
+  !Rays whose Newton solve fails are flagged by setting uz to NaN (see below)
+  nanval = transfer(int(Z'7FF8000000000000',8),1.0d0)
+
+  !$omp parallel do private(delt,F,Fx,Fy,Fp,iter,ok,xs,ys,zs)
   do i=1,num
     delt = 100.
-    do while(abs(delt)>1.e-8)
+    iter = 0
+    ok = .true.
+    xs = x(i); ys = y(i); zs = z(i)
+    do while(abs(delt)>1.e-8 .and. iter<100)
+      iter = iter + 1
       F = 2*p*z(i) + p**2 + 4*e**2*p*d/(e**2-1) - x(i)**2 - y(i)**2
       Fx = -2.*x(i)
       Fy = -2.*y(i)
       Fp = Fx*l(i) + Fy*m(i) + Fz*n(i)
+      if (Fp == 0.d0) then
+        ok = .false.
+        exit
+      end if
       delt = -F/Fp
+      if (delt /= delt .or. abs(delt) > huge(delt)) then
+        ok = .false.
+        exit
+      end if
       x(i) = x(i) + l(i)*delt
       y(i) = y(i) + m(i)*delt
       z(i) = z(i) + n(i)*delt
@@ -41,6 +58,14 @@ subroutine wolterprimary(x,y,z,l,m,n,ux,uy,uz,num,r0,z0,psi)
       !print * ,delt
       !read *, dum
     end do
+    if (abs(delt) > 1.e-8) ok = .false.
+    if (.not. ok) then
+      !Non-destructive failure flag: restore the ray's entry position, leave its
+      !direction cosines alone, and set only uz (an output-only quantity) to NaN.
+      x(i)=xs; y(i)=ys; z(i)=zs
+      uz(i)=nanval
+      cycle
+    end if
     Fp = sqrt(Fx*Fx+Fy*Fy+Fz*Fz)
     ux(i) = Fx/Fp
     uy(i) = Fy/Fp
@@ -118,8 +143,10 @@ subroutine woltersecondary(x,y,z,l,m,n,ux,uy,uz,num,r0,z0,psi)
   real*8 , intent(inout) :: x(num),y(num),z(num),l(num),m(num),n(num),ux(num),uy(num),uz(num)
   real*8, intent(in) :: r0,z0,psi
   real*8 :: alpha,thetah,thetap,p,d,e
-  real*8 :: F,Fx,Fy,Fz,Fp,delt,dum
-  integer :: i
+  real*8 :: F,Fx,Fy,Fz,Fp,delt,dum,em1
+  integer :: i,iter
+  logical :: ok
+  real*8 :: nanval,xs,ys,zs
 
   !Compute Van Speybroeck parameters
   alpha = .25*atan(r0/z0)
@@ -129,17 +156,37 @@ subroutine woltersecondary(x,y,z,l,m,n,ux,uy,uz,num,r0,z0,psi)
   d = z0*tan(4*alpha)*tan(4*alpha-thetah)
   e = cos(4*alpha)*(1+tan(4*alpha)*tan(thetah))
 
+  !e**2-1 is ~1e-6 for shallow grazing angles; form it without cancellation
+  em1 = (e-1)*(e+1)
+
   !Loop through rays and trace to mirror
-  !$omp parallel do private(delt,F,Fx,Fy,Fz,Fp)
+  !Rays whose Newton solve fails are flagged by setting uz to NaN (see below)
+  nanval = transfer(int(Z'7FF8000000000000',8),1.0d0)
+
+  !$omp parallel do private(delt,F,Fx,Fy,Fz,Fp,iter,ok,xs,ys,zs)
   do i=1,num
     delt = 100.
-    do while(abs(delt)>1.e-8)
-      F = e**2*(d+z(i))**2 - z(i)**2 - x(i)**2 - y(i)**2
+    iter = 0
+    ok = .true.
+    xs = x(i); ys = y(i); zs = z(i)
+    !Residual expanded so the ~1e10 terms cancel analytically (roundoff floor
+    !otherwise exceeds the tolerance at small grazing angles). Capped iterations.
+    do while(abs(delt)>1.e-8 .and. iter<100)
+      iter = iter + 1
+      F = em1*z(i)**2 + 2*e**2*d*z(i) + e**2*d**2 - x(i)**2 - y(i)**2
       Fx = -2.*x(i)
       Fy = -2.*y(i)
-      Fz = 2*e**2*(d+z(i)) - 2*z(i)
+      Fz = 2*em1*z(i) + 2*e**2*d
       Fp = Fx*l(i) + Fy*m(i) + Fz*n(i)
+      if (Fp == 0.d0) then
+        ok = .false.
+        exit
+      end if
       delt = -F/Fp
+      if (delt /= delt .or. abs(delt) > huge(delt)) then
+        ok = .false.
+        exit
+      end if
       x(i) = x(i) + l(i)*delt
       y(i) = y(i) + m(i)*delt
       z(i) = z(i) + n(i)*delt
@@ -148,6 +195,14 @@ subroutine woltersecondary(x,y,z,l,m,n,ux,uy,uz,num,r0,z0,psi)
       !print * ,delt
       !read *, dum
     end do
+    if (abs(delt) > 1.e-8) ok = .false.
+    if (.not. ok) then
+      !Non-destructive failure flag: restore the ray's entry position, leave its
+      !direction cosines alone, and set only uz (an output-only quantity) to NaN.
+      x(i)=xs; y(i)=ys; z(i)=zs
+      uz(i)=nanval
+      cycle
+    end if
     Fp = sqrt(Fx*Fx+Fy*Fy+Fz*Fz)
     ux(i) = Fx/Fp
     uy(i) = Fy/Fp
